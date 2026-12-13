@@ -4,11 +4,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - '**.zip'
-      - '.github/workflows/build.yml'
-      - 'build.gradle'
-      - 'settings.gradle'
-      - 'gradle.properties'
+      - "*.zip"
+      - ".github/workflows/build.yml"
 
 permissions:
   contents: read
@@ -24,57 +21,42 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: "21"
 
-      - name: Find and extract source ZIP (or use source already at repository root)
+      - name: Extract source ZIP
+        id: source
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -f build.gradle && -f settings.gradle ]]; then
-            echo "Source project is already at repository root."
-            echo "PROJECT_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
-            exit 0
-          fi
-
-          mapfile -t zips < <(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' | sort)
-          if [[ ${#zips[@]} -eq 0 ]]; then
-            echo "No source ZIP found. Upload the source ZIP to the repository, or commit the project files at the root." >&2
+          mapfile -t zips < <(find . -maxdepth 1 -type f -iname "*.zip" | sort)
+          if [[ ${#zips[@]} -ne 1 ]]; then
+            echo "Expected exactly one source ZIP in the repository root; found ${#zips[@]}." >&2
+            printf "Found: %s\n" "${zips[@]}" >&2
             exit 1
           fi
-          if [[ ${#zips[@]} -gt 1 ]]; then
-            echo "More than one ZIP was found. Keep only the intended mod source ZIP in the repository." >&2
-            printf 'Found: %s\n' "${zips[@]}" >&2
-            exit 1
-          fi
-
           mkdir -p "$RUNNER_TEMP/mod-source"
           unzip -q "${zips[0]}" -d "$RUNNER_TEMP/mod-source"
-          mapfile -t builds < <(find "$RUNNER_TEMP/mod-source" -type f -name build.gradle -not -path '*/.gradle/*')
+          mapfile -t builds < <(find "$RUNNER_TEMP/mod-source" -type f -name build.gradle)
           if [[ ${#builds[@]} -ne 1 ]]; then
-            echo "Expected exactly one build.gradle in the ZIP; found ${#builds[@]}." >&2
+            echo "Expected exactly one build.gradle in source ZIP; found ${#builds[@]}." >&2
             exit 1
           fi
           project_dir="$(dirname "${builds[0]}")"
-          if [[ ! -f "$project_dir/settings.gradle" || ! -f "$project_dir/gradle.properties" ]]; then
-            echo "The extracted folder is missing settings.gradle or gradle.properties." >&2
-            exit 1
-          fi
-          echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
-          echo "Building project from: $project_dir"
+          echo "project_dir=$project_dir" >> "$GITHUB_OUTPUT"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '9.2.1'
+          gradle-version: "9.2.1"
 
       - name: Build mod
-        working-directory: ${{ env.PROJECT_DIR }}
+        working-directory: ${{ steps.source.outputs.project_dir }}
         run: gradle build --no-daemon
 
       - name: Upload mod JAR
         uses: actions/upload-artifact@v4
         with:
           name: enim-cursed-entity-fabric-1.21.11
-          path: ${{ env.PROJECT_DIR }}/build/libs/*.jar
+          path: ${{ steps.source.outputs.project_dir }}/build/libs/*.jar
           if-no-files-found: error
           retention-days: 14
