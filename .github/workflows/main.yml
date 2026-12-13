@@ -31,7 +31,7 @@ jobs:
           mapfile -t zips < <(find . -maxdepth 1 -type f -iname "*.zip" | sort)
           if [[ ${#zips[@]} -ne 1 ]]; then
             echo "Expected exactly one source ZIP in the repository root; found ${#zips[@]}." >&2
-            printf "Found: %s\n" "${zips[@]}" >&2
+            printf "Found: %s\\n" "${zips[@]}" >&2
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/mod-source"
