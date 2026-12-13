@@ -1,32 +1,80 @@
-name: Build mod
+name: Build Fabric Mod From ZIP
 
 on:
-  push:
   workflow_dispatch:
+  push:
+    paths:
+      - '**.zip'
+      - '.github/workflows/build.yml'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Check out repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: '21'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - name: Find and extract source ZIP (or use source already at repository root)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f build.gradle && -f settings.gradle ]]; then
+            echo "Source project is already at repository root."
+            echo "PROJECT_DIR=$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
+          mapfile -t zips < <(find . -maxdepth 3 -type f -iname '*.zip' -not -path './.git/*' | sort)
+          if [[ ${#zips[@]} -eq 0 ]]; then
+            echo "No source ZIP found. Upload the source ZIP to the repository, or commit the project files at the root." >&2
+            exit 1
+          fi
+          if [[ ${#zips[@]} -gt 1 ]]; then
+            echo "More than one ZIP was found. Keep only the intended mod source ZIP in the repository." >&2
+            printf 'Found: %s\n' "${zips[@]}" >&2
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/mod-source"
+          unzip -q "${zips[0]}" -d "$RUNNER_TEMP/mod-source"
+          mapfile -t builds < <(find "$RUNNER_TEMP/mod-source" -type f -name build.gradle -not -path '*/.gradle/*')
+          if [[ ${#builds[@]} -ne 1 ]]; then
+            echo "Expected exactly one build.gradle in the ZIP; found ${#builds[@]}." >&2
+            exit 1
+          fi
+          project_dir="$(dirname "${builds[0]}")"
+          if [[ ! -f "$project_dir/settings.gradle" || ! -f "$project_dir/gradle.properties" ]]; then
+            echo "The extracted folder is missing settings.gradle or gradle.properties." >&2
+            exit 1
+          fi
+          echo "PROJECT_DIR=$project_dir" >> "$GITHUB_ENV"
+          echo "Building project from: $project_dir"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 9.2.0
+          gradle-version: '9.2.1'
 
-      - name: Unzip project
-        run: unzip -o ysm-entity-addon.zip
-
-      - name: Build
-        working-directory: ysm-entity-addon
+      - name: Build mod
+        working-directory: ${{ env.PROJECT_DIR }}
         run: gradle build --no-daemon
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload mod JAR
+        uses: actions/upload-artifact@v4
         with:
-          name: ysm-entity-addon-jar
-          path: ysm-entity-addon/build/libs/*.jar
+          name: enim-cursed-entity-fabric-1.21.11
+          path: ${{ env.PROJECT_DIR }}/build/libs/*.jar
+          if-no-files-found: error
+          retention-days: 14
